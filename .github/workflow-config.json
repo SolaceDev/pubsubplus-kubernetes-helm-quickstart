@@ -17,7 +17,7 @@
     "secrets": {
       "vault": {
         "url": "https://engplat.maas-vault-prod.solace.cloud:8200",
-        "role": "solacedev-pubsubplus-kubernetes-helm-quickstart"
+        "role": "solacedev-maas-secure-store"
       }
     }
   }
