@@ -16,6 +16,7 @@ permissions:
   checks: write         # For FOSSA status checks
   statuses: write       # For FOSSA commit status
   packages: read        # required to pull ghcr.io image in fossa-guard composite action
+  id-token: write       # Vault login with GitHub OIDC
 
 jobs:
   fossa_scan:
@@ -23,7 +24,10 @@ jobs:
     uses: SolaceDev/solace-public-workflows/.github/workflows/sca-scan-and-guard.yaml@main
     with:
       git_ref: ${{ inputs.branch || github.ref_name }}
-      use_vault: false
+      use_vault: ${{ github.repository_owner == 'SolaceDev' }}
+      vault_secrets: |
+        secret/data/fossa/solace/api-token/full-api FOSSA_FULL_API_TOKEN | FOSSA_API_KEY ;
+        secret/data/guardian/solacedev-ca/api-token/ci GUARDIAN_API_TOKEN | GUARDIAN_API_TOKEN
       config_file: '.github/workflow-config.json'
     secrets:
       FOSSA_API_KEY: ${{ secrets.FOSSA_API_KEY }}

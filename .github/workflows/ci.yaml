@@ -54,7 +54,10 @@ jobs:
     uses: SolaceDev/solace-public-workflows/.github/workflows/sca-scan-and-guard.yaml@main
     with:
       git_ref: ${{ github.event_name == 'push' && github.ref_name || '' }}
-      use_vault: false
+      use_vault: ${{ github.repository_owner == 'SolaceDev' }}
+      vault_secrets: |
+        secret/data/fossa/solace/api-token/full-api FOSSA_FULL_API_TOKEN | FOSSA_API_KEY ;
+        secret/data/guardian/solacedev-ca/api-token/ci GUARDIAN_API_TOKEN | GUARDIAN_API_TOKEN
       config_file: '.github/workflow-config.json'
     secrets:
       FOSSA_API_KEY: ${{ secrets.FOSSA_API_KEY }}

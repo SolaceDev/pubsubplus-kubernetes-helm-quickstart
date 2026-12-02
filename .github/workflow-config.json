@@ -13,6 +13,12 @@
       "project_id": "SolaceProducts_pubsubplus-kubernetes-helm-quickstart",
       "team": null,
       "labels": []
+    },
+    "secrets": {
+      "vault": {
+        "url": "https://engplat.maas-vault-prod.solace.cloud:8200",
+        "role": "solacedev-pubsubplus-kubernetes-helm-quickstart"
+      }
     }
   }
 }
