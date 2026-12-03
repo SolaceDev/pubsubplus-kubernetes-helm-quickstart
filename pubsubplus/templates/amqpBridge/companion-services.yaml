@@ -1,0 +1,57 @@
+{{- if and .Values.amqpBridge.enabled (eq .Values.amqpBridge.deployment "companion") }}
+{{- $name := include "amqpBridge.name" . }}
+{{- $b := .Values.amqpBridge }}
+# Keeps every pod's name resolvable while it is not ready, for the node names.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-nodes
+  labels:
+    {{- include "amqpBridge.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    {{- include "amqpBridge.selectorLabels" . | nindent 4 }}
+  ports:
+  - name: private
+    port: 15690
+---
+# The private listener: probes and metrics, never the customers'.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-private
+  labels:
+    {{- include "amqpBridge.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "amqpBridge.selectorLabels" . | nindent 4 }}
+  ports:
+  - name: private
+    port: 15690
+---
+# The customers' Service.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "amqpBridge.labels" . | nindent 4 }}
+  {{- with $b.customerService.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ $b.customerService.type }}
+  selector:
+    {{- include "amqpBridge.selectorLabels" . | nindent 4 }}
+  ports:
+  - name: amqp
+    port: {{ $b.ports.amqp }}
+    targetPort: amqp
+  - name: management
+    port: {{ $b.ports.management }}
+    targetPort: management
+{{- end }}

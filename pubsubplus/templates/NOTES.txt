@@ -115,3 +115,24 @@ For local testing purposes you can use port-forward in a background process to m
     echo -e "\nProtocol\tAddress\n"`kubectl get svc --namespace {{ .Release.Namespace }} {{ template "solace.fullname" . }} -o jsonpath="{range .spec.ports[*]}{.name}\t127.0.0.1:{.targetPort}\n"`
 
 {{- end }}
+
+{{- if and .Values.amqpBridge.enabled (eq .Values.amqpBridge.deployment "sidecar") .Values.solace.redundancy }}
+
+== AMQP bridge sidecar warning ==
+The AMQP bridge runs as a sidecar in the broker pods. Any change to the bridge
+(image, resources, Secrets) will roll the broker pods and cause HA failovers.
+Consider amqpBridge.deployment=companion, which restarts only the bridge.
+{{- end }}
+{{- if and .Values.amqpBridge.enabled (eq (toString .Values.amqpBridge.customerService.type) "LoadBalancer") }}
+
+== AMQP bridge customer Service warning ==
+The bridge's customer Service {{ include "amqpBridge.name" . }} is type LoadBalancer. On most clouds
+this exposes AMQP and the management API in clear (no TLS) on a public IP.
+To keep it inside your network, use an internal load balancer, for example on GKE:
+  amqpBridge:
+    customerService:
+      annotations:
+        networking.gke.io/load-balancer-type: "Internal"
+or make it cluster-internal only:
+  --set amqpBridge.customerService.type=ClusterIP
+{{- end }}

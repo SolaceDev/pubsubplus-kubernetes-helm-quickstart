@@ -1,0 +1,3 @@
+{{- if .Values.amqpBridge.enabled }}
+{{- include "amqpBridge.validate" . }}
+{{- end }}

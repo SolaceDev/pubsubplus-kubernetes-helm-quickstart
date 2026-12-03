@@ -1,0 +1,67 @@
+# Runs the comparison client in-cluster against RabbitMQ and the bridge.
+# CLIENT_IMAGE is a placeholder; the README substitutes it with sed.
+# Credentials come from Secrets in the same namespace and are never printed.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: amqp-bridge-poc-client
+  namespace: amqp-bridge-poc
+  labels:
+    app: amqp-bridge-poc-client
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app: amqp-bridge-poc-client
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: client
+          image: CLIENT_IMAGE
+          # The :dev tag is rebuilt in place: never run a node's cached copy.
+          imagePullPolicy: Always
+          args:
+            - -mode=compare
+            - -rabbit-url=rabbitmq.amqp-bridge-poc.svc:5672
+            - -rabbit-mgmt=http://rabbitmq.amqp-bridge-poc.svc:15672
+            - -bridge-url=amqp-poc-pubsubplus-amqp-bridge.amqp-bridge-poc.svc:5672
+            - -bridge-mgmt=http://amqp-poc-pubsubplus-amqp-bridge.amqp-bridge-poc.svc:15672
+          env:
+            - name: RABBIT_USER
+              valueFrom:
+                secretKeyRef:
+                  name: rabbitmq-admin
+                  key: username
+            - name: RABBIT_PASS
+              valueFrom:
+                secretKeyRef:
+                  name: rabbitmq-admin
+                  key: password
+            - name: BRIDGE_USER
+              value: app
+            - name: BRIDGE_PASS
+              valueFrom:
+                secretKeyRef:
+                  name: amqp-poc-pubsubplus-amqp-bridge-create
+                  key: default-pass
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 65532
+            capabilities:
+              drop: ["ALL"]

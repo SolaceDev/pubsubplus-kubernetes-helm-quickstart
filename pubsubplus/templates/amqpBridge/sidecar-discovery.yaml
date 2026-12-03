@@ -1,0 +1,20 @@
+{{- if and .Values.amqpBridge.enabled (eq .Values.amqpBridge.deployment "sidecar") (not .Values.solace.redundancy) }}
+# A pod gets a DNS record only under its StatefulSet's governing Service
+# (<fullname>-discovery), which the chart renders only for HA. The bridge's
+# node names need it, so non-HA sidecar renders it here.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ template "solace.fullname" . }}-discovery
+  labels:
+    {{- include "amqpBridge.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app.kubernetes.io/name: {{ template "solace.name" . }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  ports:
+  - name: private
+    port: 15690
+{{- end }}

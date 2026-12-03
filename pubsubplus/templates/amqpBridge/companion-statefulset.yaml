@@ -1,0 +1,86 @@
+{{- if and .Values.amqpBridge.enabled (eq .Values.amqpBridge.deployment "companion") }}
+{{- $name := include "amqpBridge.name" . }}
+{{- $b := .Values.amqpBridge }}
+{{- $scheme := ternary "HTTPS" "HTTP" (not (empty (include "amqpBridge.privateTls" .))) }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "amqpBridge.labels" . | nindent 4 }}
+spec:
+  serviceName: {{ $name }}-nodes
+  replicas: {{ $b.companion.replicas | int }}
+  # Instances start together; none waits for another.
+  podManagementPolicy: Parallel
+  minReadySeconds: 15
+  updateStrategy:
+    type: RollingUpdate
+  selector:
+    matchLabels:
+      {{- include "amqpBridge.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "amqpBridge.labels" . | nindent 8 }}
+    spec:
+      serviceAccountName: {{ $name }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 150
+      securityContext:
+        {{- include "amqpBridge.podSecurityContext" . | nindent 8 }}
+      {{- with $b.image.pullSecretName }}
+      imagePullSecrets:
+      - name: {{ . }}
+      {{- end }}
+      topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: topology.kubernetes.io/zone
+        whenUnsatisfiable: ScheduleAnyway
+        labelSelector:
+          matchLabels:
+            {{- include "amqpBridge.selectorLabels" . | nindent 12 }}
+      - maxSkew: 1
+        topologyKey: kubernetes.io/hostname
+        whenUnsatisfiable: ScheduleAnyway
+        labelSelector:
+          matchLabels:
+            {{- include "amqpBridge.selectorLabels" . | nindent 12 }}
+      containers:
+      - name: bridge
+        image: {{ include "amqpBridge.image" . | quote }}
+        {{- with $b.image.pullPolicy }}
+        imagePullPolicy: {{ . }}
+        {{- end }}
+        args: [serve]
+        securityContext:
+          {{- include "amqpBridge.containerSecurityContext" . | nindent 10 }}
+        env:
+        {{- include "amqpBridge.env" (dict "root" . "nodeName" (printf "rabbit@$(POD_NAME).%s-nodes.$(POD_NAMESPACE)" $name) "amqpPort" $b.ports.amqp "mgmtPort" $b.ports.management) | nindent 8 }}
+        ports:
+        - name: private
+          containerPort: 15690
+        - name: amqp
+          containerPort: {{ $b.ports.amqp | int }}
+        - name: management
+          containerPort: {{ $b.ports.management | int }}
+        startupProbe:
+          httpGet: {path: /probe/startup, port: private, scheme: {{ $scheme }}}
+          periodSeconds: 2
+          failureThreshold: 30
+        livenessProbe:
+          {{- include "amqpBridge.livenessProbe" (dict "root" . "sidecar" false) | nindent 10 }}
+        readinessProbe:
+          httpGet: {path: /probe/ready, port: private, scheme: {{ $scheme }}}
+          periodSeconds: 10
+          failureThreshold: 1
+          successThreshold: 1
+        resources:
+          {{- include "amqpBridge.resources" . | nindent 10 }}
+        # Each Secret whole, never by subPath, so a changed Secret reaches the instance.
+        volumeMounts:
+        {{- include "amqpBridge.secretVolumeMounts" . | nindent 8 }}
+      volumes:
+      {{- include "amqpBridge.secretVolumes" . | nindent 6 }}
+{{- end }}

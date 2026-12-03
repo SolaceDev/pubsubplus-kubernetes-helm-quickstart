@@ -17,6 +17,10 @@ solace:
   # Default value `false`, for this to be `true` `solace.redundancy` has to also be `true`.
   podDisruptionBudgetForHA: false
 
+  # Timeout in seconds of the broker's readiness probe. Unset uses the Kubernetes default of 1 s.
+  # Set it where readiness_check.sh takes longer, as an HA standby's check can on small clusters.
+  # readinessProbeTimeoutSeconds: 5
+
   # solace.systemScaling provides exact fine-grained specification of the event broker scaling parameters
   #   and the assigned CPU / memory resources to the Pod
   # if provided, these settings will OVERRIDE solace.size
@@ -370,3 +374,64 @@ insights:
     #         service: solace
     #         source: solace
     logsConfig: ""
+
+# Opt-in AMQP 0-9-1 bridge for the broker. Disabled by default; when disabled
+# nothing in this block renders.
+amqpBridge:
+  # Set to true to deploy the bridge. See AMQP-BRIDGE.md. The bridge image is not public:
+  # use an image from your internal registry only.
+  enabled: false
+  # companion = separate StatefulSet (default, recommended for HA).
+  # sidecar = extra container in the broker pods. Experimental; companion.* values are ignored.
+  deployment: companion        # companion | sidecar
+  # Point repository at your internal registry. Set either digest (preferred) or tag.
+  image:
+    repository: ""             # e.g. <region>-docker.pkg.dev/<project>/amqp-bridge-poc/solace-amqp091-bridge
+    tag: ""                    # or digest
+    digest: ""
+    pullPolicy: IfNotPresent
+    pullSecretName: ""
+  # Do not change service or vpn after install: the old ACL exceptions and VPN access stay on the broker.
+  service: svc-1/              # SAB_SERVICE prefix; must end in "/"
+  vpn: amqp-bridge             # Message VPN the bridge uses (created by brokerSetup)
+  # Value for SAB_QUEUE_OPEN_QUOTA_MB.
+  queueOpenQuotaMb: 800000
+  # Companion mode only. maxReplicas must be >= replicas; it also sizes SAB_MAX_INSTANCES and the broker client profile.
+  companion:
+    replicas: 3
+    maxReplicas: 3
+  # Sidecar mode only: ports inside the broker pod. The customer Service maps ports.amqp/management to these.
+  sidecar:
+    amqpPort: 5673
+    managementPort: 15673
+  # Memory request equals limit. cpuLimit is only set when non-empty.
+  resources: { memoryMi: 512, cpuRequest: 250m, cpuLimit: "" }
+  ports: { amqp: 5672, management: 15672 }   # customer-facing Service ports
+  # WARNING: LoadBalancer gets a public IP on most clouds and exposes AMQP and the management API in
+  # clear. Use an internal-LB annotation or type ClusterIP; see AMQP-BRIDGE.md.
+  customerService: { type: LoadBalancer, annotations: {} }
+  # Both Jobs retry up to backoffLimit times and are named per Helm revision.
+  jobs:
+    backoffLimit: 20
+    ttlSecondsAfterFinished: 3600
+  # The setup Job prepares the broker (VPN, profiles, users) and writes the bridge Secrets.
+  # Those Secrets are not owned by Helm: they survive helm uninstall on purpose.
+  brokerSetup:
+    enabled: true              # false = provider prepares the broker and Secrets
+    spoolQuotaMb: 5000
+  # The create Job runs "service create" once the bridge pods are reachable. Pods stay not ready until it succeeds.
+  serviceCreate:
+    enabled: true
+    emulatedVersion: "4.4"
+    messageMemory: 128MiB
+    deliveryInFlight: 16MiB
+    defaultUser: app           # first service user; password generated into a Secret
+    extraConfig: ""            # appended RabbitMQ-format config
+  # Use only with brokerSetup.enabled=false. With setup enabled the Job still writes its own Secrets, and these make the pods mount yours instead.
+  existingSecrets:             # solace/semp/identities overrides when brokerSetup.enabled=false
+    solace: ""
+    semp: ""
+    identities: ""
+  # Names of existing TLS Secrets. broker applies only when the chart's tls.enabled is also true.
+  tls: { listeners: "", private: "", broker: "" }
+  metricsOpen: false

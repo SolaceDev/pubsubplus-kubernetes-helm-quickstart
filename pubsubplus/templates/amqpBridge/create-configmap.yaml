@@ -1,0 +1,23 @@
+{{- if and .Values.amqpBridge.enabled .Values.amqpBridge.serviceCreate.enabled }}
+{{- $c := .Values.amqpBridge.serviceCreate }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "amqpBridge.name" . }}-config
+  labels:
+    {{- include "amqpBridge.labels" . | nindent 4 }}
+data:
+  # Secret values are references the command resolves from its environment.
+  # No listener keys: the bridge's ports come from SAB_NODE_PORT/SAB_MANAGEMENT_PORT.
+  # Nothing that follows replicas: every revision's create Job sends this body
+  # under the same --id, and the bridge refuses one --id with two bodies.
+  service.conf: |
+    bridge.emulated_version = {{ $c.emulatedVersion }}
+    bridge.message_memory = {{ $c.messageMemory }}
+    bridge.delivery_in_flight = {{ $c.deliveryInFlight }}
+    default_user = {{ $c.defaultUser }}
+    default_pass = $(SAB_SECRET_DEFAULT_PASS)
+{{- with $c.extraConfig }}
+    {{- . | nindent 4 }}
+{{- end }}
+{{- end }}

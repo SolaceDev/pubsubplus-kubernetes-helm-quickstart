@@ -1,0 +1,98 @@
+{{- if and .Values.amqpBridge.enabled .Values.amqpBridge.serviceCreate.enabled }}
+{{- $name := include "amqpBridge.name" . }}
+{{- $b := .Values.amqpBridge }}
+{{- $tls := include "amqpBridge.privateTls" . }}
+{{- $secret := include "amqpBridge.secretName" (dict "root" . "kind" "create") }}
+{{- $host := $name }}
+{{- $svc := printf "%s-nodes" $name }}
+{{- if eq $b.deployment "sidecar" }}
+{{- $host = include "solace.fullname" . }}
+{{- $svc = printf "%s-discovery" (include "solace.fullname" .) }}
+{{- end }}
+{{- $hostport := printf "%s-0.%s.%s.svc:15690" $host $svc .Release.Namespace }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}-create-r{{ .Release.Revision }}
+  labels:
+    {{- include "amqpBridge.labels" . | nindent 4 }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version }}
+spec:
+  backoffLimit: {{ $b.jobs.backoffLimit }}
+  ttlSecondsAfterFinished: {{ $b.jobs.ttlSecondsAfterFinished }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: amqp-bridge-create
+        app.kubernetes.io/instance: {{ .Release.Name }}
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+{{- if $b.image.pullSecretName }}
+      imagePullSecrets:
+      - name: {{ $b.image.pullSecretName }}
+{{- end }}
+      securityContext:
+        {{- include "amqpBridge.podSecurityContext" . | nindent 8 }}
+      containers:
+      - name: create
+        image: {{ include "amqpBridge.image" . | quote }}
+        imagePullPolicy: {{ $b.image.pullPolicy | default "IfNotPresent" }}
+        args:
+        - service
+        - create
+        - --id
+        - {{ printf "%s-%s" .Release.Name (trimSuffix "/" (toString $b.service) | replace "/" "-") | quote }}
+        - --config
+        - /config/service.conf
+        - --address
+        - {{ if $tls }}{{ printf "https://%s" $hostport | quote }}{{ else }}{{ $hostport | quote }}{{ end }}
+        securityContext:
+          {{- include "amqpBridge.containerSecurityContext" . | nindent 10 }}
+        env:
+        - name: SAB_CLIENT_CREDENTIALS
+          value: /create/credentials.json
+{{- if $tls }}
+        - name: SAB_CLIENT_CA
+          value: /private/ca.crt
+{{- end }}
+        - name: SAB_SECRET_DEFAULT_PASS
+          valueFrom:
+            secretKeyRef:
+              name: {{ $secret }}
+              key: default-pass
+        resources:
+          requests:
+            cpu: 250m
+            memory: 256Mi
+          limits:
+            memory: 256Mi
+        volumeMounts:
+        - name: config
+          mountPath: /config
+          readOnly: true
+        - name: create
+          mountPath: /create
+          readOnly: true
+{{- if $tls }}
+        - name: private
+          mountPath: /private
+          readOnly: true
+{{- end }}
+      volumes:
+      - name: config
+        configMap:
+          name: {{ $name }}-config
+      - name: create
+        secret:
+          secretName: {{ $secret }}
+          defaultMode: 288
+{{- if $tls }}
+      - name: private
+        secret:
+          secretName: {{ $b.tls.private }}
+          defaultMode: 288
+{{- end }}
+{{- end }}

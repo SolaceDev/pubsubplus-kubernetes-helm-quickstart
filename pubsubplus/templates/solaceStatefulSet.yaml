@@ -46,6 +46,9 @@ spec:
 {{- if and (.Values.insights.enabled) (.Values.insights.image.pullSecretName) }}
       - name: {{ .Values.insights.image.pullSecretName}}
 {{- end}}
+{{- if and .Values.amqpBridge.enabled (eq .Values.amqpBridge.deployment "sidecar") .Values.amqpBridge.image.pullSecretName }}
+      - name: {{ .Values.amqpBridge.image.pullSecretName }}
+{{- end }}
 {{- if .Values.securityContext.enabled }}
       securityContext:
         fsGroup: {{ .Values.securityContext.fsGroup | int64 }}
@@ -54,6 +57,9 @@ spec:
       {{- end }}
 {{- end }}
       serviceAccountName: {{ template "solace.serviceAccountName" . }}
+{{- if and .Values.amqpBridge.enabled (eq .Values.amqpBridge.deployment "sidecar") }}
+      automountServiceAccountToken: false
+{{- end }}
       terminationGracePeriodSeconds: 1200
       containers:
       - name: pubsubplus
@@ -110,6 +116,9 @@ spec:
         readinessProbe:
           initialDelaySeconds: 30
           periodSeconds: 5
+          {{- with .Values.solace.readinessProbeTimeoutSeconds }}
+          timeoutSeconds: {{ . | int }}
+          {{- end }}
           exec:
             command:
             - /mnt/disks/solace/readiness_check.sh
@@ -223,6 +232,9 @@ spec:
 {{- end }}
         - name: dshm
           mountPath: /dev/shm
+{{- if and .Values.amqpBridge.enabled (eq .Values.amqpBridge.deployment "sidecar") }}
+        {{- include "amqpBridge.brokerTokenVolumeMount" . | nindent 8 }}
+{{- end }}
 {{- if and (.Values.storage) (.Values.storage.useStorageGroup) }}
         # use single mount point storage-group
         - name: data
@@ -319,6 +331,9 @@ spec:
 {{- end }}
 {{- end }}
 {{- end }}
+{{- if and .Values.amqpBridge.enabled (eq .Values.amqpBridge.deployment "sidecar") }}
+      {{- include "amqpBridge.sidecarContainer" . | nindent 6 }}
+{{- end }}
       volumes:
         - name: podinfo
           downwardAPI:
@@ -362,6 +377,10 @@ spec:
           secret:
             secretName: {{ required "A secret containing the server key and certificates is required when TLS in enabled" .Values.tls.serverCertificatesSecret }}
             defaultMode: 0400
+{{- end }}
+{{- if and .Values.amqpBridge.enabled (eq .Values.amqpBridge.deployment "sidecar") }}
+        {{- include "amqpBridge.secretVolumes" . | nindent 8 }}
+        {{- include "amqpBridge.brokerTokenVolume" . | nindent 8 }}
 {{- end }}
         - name: dshm
           emptyDir:
