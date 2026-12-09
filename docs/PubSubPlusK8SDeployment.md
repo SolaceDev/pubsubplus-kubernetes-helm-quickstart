@@ -580,10 +580,12 @@ service:
 
 Set `solace.size` or `solace.systemScaling` for your workload as well, as in [Deployment scaling](#deployment-scaling).
 
-Pass the FIPS product key to every broker node, including the backup and monitoring nodes of an HA deployment, through the `productkey` configuration key. Like other configuration keys it is read only at the broker's first start. Create a secret holding it and reference it from `solace.extraEnvVarsSecret`:
+Pass the FIPS product key to every broker node, including the backup and monitoring nodes of an HA deployment, through the `productkey` configuration key. Like other configuration keys it is read only at the broker's first start. Create a secret holding it and reference it from `solace.extraEnvVarsSecret`. Reading the key into a variable keeps it out of your shell history and the process list:
 
 ```bash
-kubectl create secret generic <my-productkey-secret> --from-literal=productkey='<product key>'
+printf 'FIPS product key: '; read -rs PRODUCT_KEY; echo
+kubectl create secret generic <my-productkey-secret> --from-file=productkey=<(printf '%s' "$PRODUCT_KEY")
+unset PRODUCT_KEY
 ```
 
 ```yaml
@@ -596,6 +598,7 @@ Notes:
 * **Expose the TLS ports only.** The chart's default `service.ports` include the plain-text ports, and the default `service.type` is `LoadBalancer`, which on many providers puts all of them, SSH included, on a load balancer reachable from the internet. For a FIPS deployment, list only the TLS ports in `service.ports` as above, and use `ClusterIP` or an [internal load balancer](//kubernetes.io/docs/concepts/services-networking/service/#internal-load-balancer) through `service.annotations`, for example `service.beta.kubernetes.io/aws-load-balancer-internal: "true"` on AWS. Some providers cannot change an existing load balancer from internet-facing to internal in place; on those, set `service.type` to `ClusterIP` first so the load balancer is deleted, then back to `LoadBalancer` with the annotation.
 * **Ingress.** If you use [Ingress](#using-ingress-to-access-event-broker-services), use TLS passthrough or re-encryption, so that the connection to the broker uses TLS.
 * **Clients.** Clients must connect over TLS 1.3, or over TLS 1.2 with an ECDHE cipher suite using AES, and must offer a NIST curve such as P-256 or P-384 for the key exchange. The broker refuses ChaCha20 cipher suites, RSA key exchange, and clients that offer only X25519.
+* **`helm test`.** The chart's test checks plain-text SEMP through the `service.ports` entry named `tcp-semp`, which the values above leave out, so `helm test` fails on this deployment. Check SEMP over TLS instead, as in [After the first start](#after-the-first-start).
 * **Insights.** To monitor a FIPS broker with Solace Insights, use the FIPS build of the Insights Agent: see [FIPS brokers](../pubsubplus/INSIGHTS.md#fips-brokers).
 
 #### After the first start
@@ -603,15 +606,26 @@ Notes:
 Complete the broker's FIPS configuration once all pods are `1/1` ready. The [FIPS Compliance](//docs.solace.com/Security/FIPS-Compliance-Overview.htm) page gives each step:
 
 1. **Check the cipher suites.** On a node in FIPS mode, `show ssl supported-cipher-suites` in the [Solace CLI](#solace-cli-access) lists only FIPS-approved suites. If it lists others, the broker is not in FIPS mode: check the node and the image. To narrow the list further, see [Configuring Cipher Suites for Inbound Connections](//docs.solace.com/Security/Configuring-Cipher-Suites-for-Inbound-Connections.htm).
-2. **Disable the plain-text messaging services.** The broker starts with the plain-text SMF, Web Transport, MQTT, AMQP and REST services enabled. Disable them in each Message VPN, for example over SEMP on the TLS port:
+2. **Disable the plain-text messaging services.** The broker starts with the plain-text SMF, Web Transport, MQTT, AMQP and REST services enabled. Disable them in each Message VPN, for example over SEMP on the TLS port. With a `ClusterIP` service, reach it through a port-forward, in another terminal:
 
     ```bash
-    curl -u admin:<admin-password> --cacert <ca.crt> -H 'Content-Type: application/json' -X PATCH \
-      https://<broker-host>:1943/SEMP/v2/config/msgVpns/default -d '{
+    kubectl port-forward svc/<release>-pubsubplus 1943:1943
+    ```
+
+    Then send the change. `--resolve` sends the request to the port-forward while curl still checks the server certificate against the service's name, and the admin password goes to curl on its standard input, so it stays out of your shell history and the process list:
+
+    ```bash
+    BROKER=<release>-pubsubplus.<namespace>.svc
+    ADMIN_PASSWORD=$(kubectl get secret <release>-pubsubplus-secrets -o jsonpath='{.data.username_admin_password}' | base64 -d)
+    printf 'user = "admin:%s"\n' "$ADMIN_PASSWORD" | curl -K - --cacert <ca.crt> --resolve "$BROKER:1943:127.0.0.1" \
+      -H 'Content-Type: application/json' -X PATCH "https://$BROKER:1943/SEMP/v2/config/msgVpns/default" -d '{
         "serviceSmfPlainTextEnabled": false, "serviceWebPlainTextEnabled": false,
         "serviceMqttPlainTextEnabled": false, "serviceMqttWebSocketEnabled": false,
         "serviceAmqpPlainTextEnabled": false, "serviceRestIncomingPlainTextEnabled": false}'
+    unset ADMIN_PASSWORD
     ```
+
+    For the `pubsubplus-dev` and `pubsubplus-ha` charts, the service and secret names use `<release>-pubsubplus-dev` and `<release>-pubsubplus-ha`. If you set `solace.usernameAdminPasswordSecretName`, read the password from that secret instead.
 
     The change persists across pod restarts. Leave plain-text SEMP on port 8080 enabled: the chart's liveness probe, readiness check and HA role checks call it on `localhost` inside the pod. Keep port 8080 unreachable from outside the pod instead: leave it out of `service.ports` as above, and restrict it with a [NetworkPolicy](//kubernetes.io/docs/concepts/services-networking/network-policies/) if your policy requires it. In an HA deployment the chart's `-discovery` headless service also lists port 8080 for the broker nodes.
 3. **Check TLS on the HA links.** In an HA deployment, Config-Sync between the nodes connects over the TLS SMF port 55443, and the mate link (port 8741) and the redundancy group (ports 8300 to 8302) use TLS. Check that `show config-sync` and `show redundancy detail` report SSL enabled on each message routing node. If one of them does not, enable it in the [Solace CLI](#solace-cli-access) of the primary and the backup node, with `ssl` under `configure/redundancy/mate-link` or under `configure/config-sync`, as described in [Configuring HA Groups](//docs.solace.com/Features/HA-Redundancy/Configuring-HA-Groups.htm).
