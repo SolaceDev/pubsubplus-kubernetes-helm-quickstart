@@ -612,12 +612,12 @@ Complete the broker's FIPS configuration once all pods are `1/1` ready. The [FIP
     kubectl port-forward svc/<release>-pubsubplus 1943:1943
     ```
 
-    Then send the change. `--resolve` sends the request to the port-forward while curl still checks the server certificate against the service's name, and the admin password goes to curl on its standard input, so it stays out of your shell history and the process list:
+    Then send the change. `--resolve` sends the request to the port-forward while curl still checks the server certificate against the service's name, and the admin password goes to curl on its standard input, so it stays out of your shell history and the process list. curl reads that input as a config file, where a quoted value treats `\` as an escape, so the `sed` escapes any `"` or `\` in the password:
 
     ```bash
     BROKER=<release>-pubsubplus.<namespace>.svc
     ADMIN_PASSWORD=$(kubectl get secret <release>-pubsubplus-secrets -o jsonpath='{.data.username_admin_password}' | base64 -d)
-    printf 'user = "admin:%s"\n' "$ADMIN_PASSWORD" | curl -K - --cacert <ca.crt> --resolve "$BROKER:1943:127.0.0.1" \
+    printf 'user = "admin:%s"\n' "$(printf '%s' "$ADMIN_PASSWORD" | sed 's/[\\"]/\\&/g')" | curl -K - --cacert <ca.crt> --resolve "$BROKER:1943:127.0.0.1" \
       -H 'Content-Type: application/json' -X PATCH "https://$BROKER:1943/SEMP/v2/config/msgVpns/default" -d '{
         "serviceSmfPlainTextEnabled": false, "serviceWebPlainTextEnabled": false,
         "serviceMqttPlainTextEnabled": false, "serviceMqttWebSocketEnabled": false,
